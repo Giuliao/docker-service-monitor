@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Docker Service Monitor</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
+    body { margin: 0; background: #0b1020; color: #e8ecf4; }
+    main { max-width: 1200px; margin: 0 auto; padding: 32px 20px; }
+    h1 { margin: 0 0 6px; font-size: 28px; }
+    .subtitle { color: #94a3b8; margin-bottom: 24px; }
+    .cards { display: grid; grid-template-columns: repeat(4, minmax(140px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .card, .panel { background: #121a2f; border: 1px solid #253252; border-radius: 12px; }
+    .card { padding: 16px; }
+    .card span { display: block; color: #94a3b8; font-size: 12px; text-transform: uppercase; }
+    .card strong { display: block; font-size: 28px; margin-top: 5px; }
+    .panel { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; min-width: 900px; }
+    th, td { text-align: left; padding: 13px 14px; border-bottom: 1px solid #253252; }
+    th { color: #94a3b8; font-size: 12px; text-transform: uppercase; }
+    td { font-size: 14px; }
+    .pill { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+    .running, .safe { background: #123d31; color: #6ee7b7; }
+    .draining { background: #493615; color: #fcd34d; }
+    .terminating { background: #4b1d2a; color: #fda4af; }
+    button { background: #2563eb; color: white; border: 0; border-radius: 7px; padding: 7px 11px; cursor: pointer; }
+    button:disabled { background: #334155; cursor: default; }
+    #connection { float: right; color: #fbbf24; font-size: 13px; }
+    @media (max-width: 700px) { .cards { grid-template-columns: repeat(2, 1fr); } }
+  </style>
+</head>
+<body>
+<main>
+  <span id="connection">连接中</span>
+  <h1>Docker Service Monitor</h1>
+  <div class="subtitle">Sidecar 精确观测 HTTP 与 SSE 请求生命周期</div>
+  <section class="cards">
+    <div class="card"><span>实例</span><strong id="instances">0</strong></div>
+    <div class="card"><span>活跃 HTTP</span><strong id="active-http">0</strong></div>
+    <div class="card"><span>活跃 SSE</span><strong id="active-sse">0</strong></div>
+    <div class="card"><span>可安全下线</span><strong id="safe">0</strong></div>
+  </section>
+  <section class="panel">
+    <table>
+      <thead><tr><th>服务</th><th>实例</th><th>版本</th><th>地址</th><th>HTTP</th><th>SSE</th><th>状态</th><th>最近请求</th><th>操作</th></tr></thead>
+      <tbody id="rows"><tr><td colspan="9">等待 sidecar 注册...</td></tr></tbody>
+    </table>
+  </section>
+</main>
+<script>
+  const fmt = value => value ? new Date(value * 1000).toLocaleString() : '尚无';
+  function render(data) {
+    const items = data.instances || [];
+    document.querySelector('#instances').textContent = items.length;
+    document.querySelector('#active-http').textContent = items.reduce((n, x) => n + x.active_http, 0);
+    document.querySelector('#active-sse').textContent = items.reduce((n, x) => n + x.active_sse, 0);
+    document.querySelector('#safe').textContent = items.filter(x => x.drain_state === 'SAFE').length;
+    document.querySelector('#rows').innerHTML = items.length ? items.map(x => `
+      <tr>
+        <td><strong>${esc(x.service_name)}</strong><br><small>${esc(x.environment)}</small></td>
+        <td>${esc(x.instance_id)}</td><td>${esc(x.version)}</td><td>${esc(x.address)}</td>
+        <td>${x.active_http}</td><td>${x.active_sse}</td>
+        <td><span class="pill ${x.drain_state.toLowerCase()}">${esc(x.drain_state)}</span></td>
+        <td>${fmt(x.last_request_at)}</td>
+        <td><button ${x.drain_state !== 'RUNNING' ? 'disabled' : ''} onclick="drain('${encodeURIComponent(x.instance_id)}')">Drain</button></td>
+      </tr>`).join('') : '<tr><td colspan="9">等待 sidecar 注册...</td></tr>';
+  }
+  function esc(value) { const node = document.createElement('span'); node.textContent = value || ''; return node.innerHTML; }
+  async function drain(id) {
+    if (!confirm('停止接收新请求并开始 drain？')) return;
+    const response = await fetch(`/api/v1/instances/${id}/drain`, {method: 'POST'});
+    if (!response.ok) alert((await response.json()).error || 'drain failed');
+  }
+  const source = new EventSource('/api/v1/events');
+  source.onopen = () => { document.querySelector('#connection').textContent = '实时连接'; document.querySelector('#connection').style.color = '#6ee7b7'; };
+  source.onmessage = event => render(JSON.parse(event.data));
+  source.onerror = () => { document.querySelector('#connection').textContent = '正在重连'; document.querySelector('#connection').style.color = '#fbbf24'; };
+</script>
+</body>
+</html>

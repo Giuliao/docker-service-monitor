@@ -1,0 +1,11 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: sidecars
+    metrics_path: /metrics
+    http_sd_configs:
+      - url: http://monitor:8080/prometheus/http-sd
+        refresh_interval: 5s
+

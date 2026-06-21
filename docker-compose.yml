@@ -1,0 +1,79 @@
+services:
+  monitor:
+    build:
+      context: ./monitor
+    environment:
+      LISTEN_ADDR: :8080
+      LEASE_TTL: 15s
+    ports:
+      - "8080:8080"
+    networks:
+      - monitored
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  app:
+    build:
+      context: ./example-app
+    environment:
+      LISTEN_ADDR: 127.0.0.1:3001
+    ports:
+      - "3000:3000"
+    networks:
+      - monitored
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  sidecar:
+    build:
+      context: ./sidecar
+    network_mode: service:app
+    depends_on:
+      - app
+      - monitor
+    environment:
+      LISTEN_ADDR: 0.0.0.0:3000
+      ADMIN_ADDR: 0.0.0.0:9090
+      UPSTREAM_ADDR: 127.0.0.1:3001
+      MONITOR_URL: http://monitor:8080
+      SERVICE_NAME: example-chat
+      SERVICE_VERSION: v1
+      ENVIRONMENT: local
+      METRICS_PORT: "9090"
+      HEARTBEAT_INTERVAL_SECONDS: "5"
+      DRAIN_QUIET_WINDOW_SECONDS: "10"
+      MAX_ACTIVE_REQUESTS: "10000"
+      WORKERS: "1"
+      RUST_LOG: info
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.4.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9091:9090"
+    networks:
+      - monitored
+    depends_on:
+      - monitor
+    restart: unless-stopped
+
+networks:
+  monitored:
+    driver: bridge
+
