@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net"
@@ -13,7 +14,6 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -149,7 +149,13 @@ func (s *server) drain(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "sidecar rejected drain")
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]string{"state": "DRAINING"})
+	// Forward the sidecar's actual state so the UI and any caller see the real
+	// drain state instead of an unconditional "DRAINING".
+	var sidecarPayload map[string]any
+	if err := json.NewDecoder(io.LimitReader(response.Body, 8<<10)).Decode(&sidecarPayload); err != nil || sidecarPayload["state"] == nil {
+		sidecarPayload = map[string]any{"state": "DRAINING"}
+	}
+	writeJSON(w, http.StatusAccepted, sidecarPayload)
 }
 
 func (s *server) events(w http.ResponseWriter, r *http.Request) {
@@ -208,7 +214,7 @@ func logging(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
 		next.ServeHTTP(w, r)
-		if !strings.HasPrefix(r.URL.Path, "/api/v1/events") {
+		if r.URL.Path != "/api/v1/events" {
 			log.Printf("%s %s %s", r.Method, r.URL.Path, time.Since(started).Round(time.Millisecond))
 		}
 	})

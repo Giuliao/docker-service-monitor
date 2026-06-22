@@ -3,12 +3,15 @@ use crate::request_ctx::RequestContext;
 use crate::state::{DrainState, RuntimeState};
 use async_trait::async_trait;
 use bytes::Bytes;
-use http::header::CONTENT_TYPE;
+use http::header::{CONTENT_TYPE, RETRY_AFTER};
 use pingora::http::ResponseHeader;
 use pingora::prelude::*;
 use pingora::proxy::{ProxyHttp, Session};
 use std::sync::Arc;
 use std::time::Duration;
+
+const RETRY_AFTER_DRAINING_SECONDS: u32 = 30;
+const RETRY_AFTER_CAPACITY_SECONDS: u32 = 1;
 
 pub struct SidecarProxy {
     config: Config,
@@ -34,12 +37,28 @@ impl ProxyHttp for SidecarProxy {
             return Ok(false);
         }
 
-        let (status, body) = if self.state.drain_state() == DrainState::Running {
-            (503, Bytes::from_static(b"sidecar capacity exceeded\n"))
-        } else {
-            (503, Bytes::from_static(b"sidecar is draining\n"))
+        let (body, retry_after) = match self.state.drain_state() {
+            DrainState::Running => (
+                Bytes::from_static(b"sidecar capacity exceeded\n"),
+                RETRY_AFTER_CAPACITY_SECONDS,
+            ),
+            DrainState::Draining => (
+                Bytes::from_static(b"sidecar is draining\n"),
+                RETRY_AFTER_DRAINING_SECONDS,
+            ),
+            DrainState::Safe | DrainState::Terminating => (
+                Bytes::from_static(b"sidecar is not accepting traffic\n"),
+                RETRY_AFTER_DRAINING_SECONDS,
+            ),
         };
-        session.respond_error_with_body(status, body).await?;
+        let mut response = ResponseHeader::build(503, Some(2))?;
+        response.insert_header(RETRY_AFTER, retry_after.to_string())?;
+        response.insert_header(CONTENT_TYPE, "text/plain; charset=utf-8")?;
+        response.insert_header(http::header::CONTENT_LENGTH, body.len().to_string())?;
+        session
+            .write_response_header(Box::new(response), false)
+            .await?;
+        session.write_response_body(Some(body), true).await?;
         Ok(true)
     }
 

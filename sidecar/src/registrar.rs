@@ -85,11 +85,21 @@ impl Registrar {
             .lines()
             .next()
             .unwrap_or_default();
-        if !status_line.contains(" 2") {
+        if !is_success_status(status_line) {
             return Err(format!("registry returned {status_line}"));
         }
         Ok(())
     }
+}
+
+fn is_success_status(status_line: &str) -> bool {
+    // Expected form: "HTTP/1.1 200 OK" — split out the numeric token and verify it is 2xx.
+    let mut parts = status_line.split_whitespace();
+    let _version = parts.next();
+    parts
+        .next()
+        .and_then(|code| code.parse::<u16>().ok())
+        .is_some_and(|code| (200..300).contains(&code))
 }
 
 fn parse_http_base(url: &str) -> Result<(&str, String), String> {
@@ -143,7 +153,7 @@ impl BackgroundService for Registrar {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_http_base;
+    use super::{is_success_status, parse_http_base};
 
     #[test]
     fn parses_monitor_base_url() {
@@ -155,5 +165,14 @@ mod tests {
             parse_http_base("http://monitor:8080/base/").unwrap(),
             ("monitor:8080", "/base".to_string())
         );
+    }
+
+    #[test]
+    fn status_line_classification() {
+        assert!(is_success_status("HTTP/1.1 200 OK"));
+        assert!(is_success_status("HTTP/1.1 204"));
+        assert!(!is_success_status("HTTP/1.1 502 Bad Gateway"));
+        assert!(!is_success_status("HTTP/1.1 500 Internal Server Error"));
+        assert!(!is_success_status(""));
     }
 }

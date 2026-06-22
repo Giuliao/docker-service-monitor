@@ -24,7 +24,12 @@ impl ServeHttp for AdminApp {
         let method = &session.req_header().method;
 
         match (method, path) {
-            (&Method::GET, "/metrics") => metrics_response(),
+            (&Method::GET, "/metrics") => {
+                // Force a drain-state refresh so the gauge reflects any pending
+                // DRAINING -> SAFE transition by the time Prometheus scrapes us.
+                let _ = self.state.drain_state();
+                metrics_response()
+            }
             (&Method::GET, "/healthz") => text_response(StatusCode::OK, "ok\n"),
             (&Method::GET, "/readyz") => {
                 if self.state.drain_state() == DrainState::Running {

@@ -1,7 +1,9 @@
 package registry
 
 import (
+	"net"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -106,27 +108,5 @@ func joinHostPort(host string, port int) string {
 	if port <= 0 {
 		port = 9090
 	}
-	if len(host) > 0 && host[0] == '[' {
-		return host + ":" + itoa(port)
-	}
-	for _, ch := range host {
-		if ch == ':' {
-			return "[" + host + "]:" + itoa(port)
-		}
-	}
-	return host + ":" + itoa(port)
-}
-
-func itoa(value int) string {
-	if value == 0 {
-		return "0"
-	}
-	buf := [20]byte{}
-	i := len(buf)
-	for value > 0 {
-		i--
-		buf[i] = byte('0' + value%10)
-		value /= 10
-	}
-	return string(buf[i:])
+	return net.JoinHostPort(host, strconv.Itoa(port))
 }
